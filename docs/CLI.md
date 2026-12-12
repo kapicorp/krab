@@ -237,7 +237,10 @@ path and working directory (`.kapitan` and relative paths are read from there), 
 at the same inventory (the shell's `krab` and a development build the
 editor was pointed at) each
 keep their own daemon rather than restart each other's; a rebuilt binary gets
-a fresh socket and the previous daemon idles out. Log, shared by all builds:
+a fresh socket and the previous daemon idles out. The socket directory is
+created `0700` and the socket `0600`. When the directory belongs to another
+user or is a symlink, krab does not use the daemon and renders locally with a
+warning. Log, shared by all builds:
 `$XDG_STATE_HOME/krab/server-<inventory>.log` (fallback
 `~/.local/state/krab/`).
 
@@ -313,6 +316,7 @@ says whether kapitan reads it:
 | `yaml-multiline-string-style` | `compile` | multiline string style for compiled YAML (default `literal`) |
 | `yaml-use-rapidyaml`, `yaml-dump-null-as-empty` | `compile` | write compiled YAML as kapitan's rapidyaml writer does; write null values as empty (both default `false`) |
 | `python-resolvers` | `inventory` | the `resolvers.py` to run and the Python to run it with ([README](../README.md#python-resolvers)) |
+| `env` | `inventory` | the environment variables `${oc.env:...}` may read; reading any other one warns, and a later release refuses it (krab only) |
 
 ## JSON output
 

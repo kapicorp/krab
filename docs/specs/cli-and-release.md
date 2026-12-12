@@ -4,6 +4,7 @@
 Status: As-built
 Verified against: main @ a4fb9c4
 Code: crates/krab/src/main.rs, crates/krab/src/app.rs, crates/krab/src/report.rs,
+      crates/krab/src/cmd_inventory.rs,
       crates/krab/src/completions.rs, crates/krab/src/explain.rs,
       crates/krab/tests/{cli_docs,docs_consistency,readme_version,completions,explain_missing}.rs,
       .github/, Cargo.toml, deny.toml, rust-toolchain.toml, cliff.toml, lychee.toml
@@ -30,6 +31,12 @@ patch when packaging, and a published crate would silently lose the PyYAML
 compatibility fixes. Prebuilt binaries for Linux and macOS, with checksums and
 a build provenance attestation, are therefore what users install.
 
+A binary statically links about 230 crates. Their MIT, BSD, ISC and Apache
+licences require the notices to travel with it, so each archive and wheel
+carries them. Each release also publishes an SBOM. That is the component
+inventory a downstream product needs for NIST SSDF (PS.3.2) and for its own
+obligations under the EU Cyber Resilience Act.
+
 Several facts are written down in more than one place: the reference version,
 the release version, the flag list. Each duplicate either has a test comparing
 it to its source or is derived at the point of use. Where neither holds, the
@@ -39,9 +46,11 @@ Constraints that shaped the area: contributors work from forks and cannot
 merge; the `main` ruleset is not enforced (#171), so CI informs a maintainer
 rather than blocking a merge; and a pull request should fail only for what it
 changed. Link checking therefore runs weekly instead of per pull request (link
-rot happens on other servers), the dependency policy runs only when the
-dependency set or the policy changed, and a newly published advisory is
-reported without failing the job.
+rot happens on other servers), and the dependency policy runs only when the
+dependency set or the policy changed. A pull request that changes the
+dependency set fails on any known advisory in the resulting lockfile, so a
+vulnerable version cannot be merged unnoticed. Advisories published later
+against an unchanged lockfile are caught by a weekly run on `main`.
 
 ## Requirements
 
@@ -158,6 +167,23 @@ CLI-16 A path with no value MUST fail with the diagnostic
        Since: 319ca84
 ```
 
+### inventory and inventory watch
+
+```text
+CLI-65 With --json, krab inventory without a subcommand MUST print the
+       selected document as JSON, as --format json does.
+       Test: crates/krab/tests/inventory_json.rs::json_flag_prints_the_target_document_as_json
+       Since: #302
+
+CLI-66 krab inventory watch MUST keep running when its daemon goes away, as
+       the daemon does after a configuration source changes (SRV-37). It
+       reconnects, starting a daemon when none answers, and reports the
+       changes the new daemon renders. It MUST exit with status 1 only when
+       it cannot reconnect.
+       Test: crates/krab/tests/watch_restart.rs::watch_survives_a_daemon_restart
+       Since: #302
+```
+
 ### Shell completions
 
 ```text
@@ -231,6 +257,12 @@ CLI-62 On a pull request each job in ci.yml MUST run only when the pull
        Test: ci.yml: changes
        Since: #260
 
+CLI-63 On a pull request the specs job MUST fail when the pull request
+       closes an issue that a requirement in docs/specs still cites as
+       `Since: not met yet (#issue)`.
+       Test: ci.yml: specs
+       Since: #291
+
 CLI-25 The lint job MUST run cargo fmt --all --check and cargo clippy
        --all-targets --locked with CARGO_BUILD_WARNINGS=deny, so that any
        compiler or clippy warning fails it.
@@ -257,10 +289,23 @@ CLI-28 The msrv job MUST read rust-version of package krab from cargo
        Test: ci.yml: msrv
        Since: #107
 
-CLI-29 The deny job MUST run cargo deny check licenses bans sources as a
-       blocking step and cargo deny check advisories as a non-blocking step.
+CLI-29 The deny job MUST run cargo deny check licenses bans sources and
+       cargo deny check advisories, both as blocking steps.
        Test: ci.yml: deny
-       Since: #107
+       Since: #107, #308 (advisories blocking)
+
+CLI-63 Every entry under [advisories] ignore in deny.toml MUST carry a
+       reason that says why the advisory does not apply to krab or why it
+       cannot be fixed yet.
+       Test: none
+       Since: #308
+
+CLI-64 .github/workflows/advisories.yml MUST run cargo deny check advisories
+       and npm audit --omit=dev in editors/vscode every Monday at 06:00 UTC
+       and on manual dispatch, and fail on any advisory. It MUST NOT run on
+       pull requests.
+       Test: none
+       Since: #308
 
 CLI-30 deny.toml MUST allow only the licences it lists, deny wildcard
        dependencies, warn on duplicate versions, and deny any registry other
@@ -277,9 +322,21 @@ CLI-32 The vscode job MUST run npm ci and npm run package in editors/vscode
        Test: ci.yml: vscode
        Since: #72
 
+CLI-65 The vscode job MUST run npm audit --omit=dev and fail on any
+       advisory against a dependency that ships in the .vsix.
+       Test: ci.yml: vscode
+       Since: #308
+
+CLI-66 The vscode job MUST fail when a dependency that ships in the .vsix
+       declares a licence in package-lock.json that the allow list in
+       deny.toml does not cover. An OR expression is covered when one of its
+       identifiers is on the list, as cargo-deny judges it.
+       Test: ci.yml: vscode
+       Since: #308
+
 CLI-33 The job "CI passed" MUST depend on changes, lint, test, parity, msrv,
-       deny, zizmor and vscode, run even when one of them failed, and fail unless
-       every result is success or skipped.
+       deny, zizmor, vscode and specs, run even when one of them failed,
+       and fail unless every result is success or skipped.
        Test: ci.yml: required
        Since: #107
 
@@ -288,7 +345,7 @@ CLI-34 Every action in every workflow MUST be referenced by a full commit SHA
        Test: ci.yml: zizmor
        Since: #103, #107, #198
 
-CLI-35 ci.yml, release.yml and links.yml MUST set permissions: {} at the
+CLI-35 ci.yml, release.yml, links.yml and advisories.yml MUST set permissions: {} at the
        workflow level and grant each job only what it uses, and every
        checkout MUST set persist-credentials: false. Values from the
        triggering event (ref names, pull request data) MUST reach run:
@@ -300,12 +357,12 @@ CLI-36 The Rust build cache MUST be saved only from runs on main.
        Test: none
        Since: #107
 
-CLI-37 Dependabot MUST propose cargo and github-actions updates weekly, each
-       with a cooldown of 7 days, commit prefixes "deps:" and "ci:", and the
-       label "area: packaging"; at most 3 cargo pull requests are open at a
-       time.
+CLI-37 Dependabot MUST propose cargo, github-actions and editors/vscode npm
+       updates weekly, each with a cooldown of 7 days, commit prefixes
+       "deps:" and "ci:", and the label "area: packaging"; at most 3 cargo
+       pull requests are open at a time.
        Test: none
-       Since: #96
+       Since: #96, #308 (npm)
 
 CLI-38 .github/workflows/links.yml MUST run lychee with lychee.toml over the
        repository every Monday at 06:00 UTC and on manual dispatch, and fail
@@ -350,11 +407,36 @@ CLI-43 The release job MUST publish SHA256SUMS over every asset and a build
        Test: none
        Since: #72 (checksums), #103 (attestation)
 
+CLI-67 Every release archive and every wheel MUST contain
+       THIRD-PARTY-LICENSES.html with the licence text of every crate
+       compiled into krab.
+       Test: none
+       Since: #309
+
+CLI-68 THIRD-PARTY-LICENSES.html MUST be generated by cargo about from the
+       locked dependency graph, accepting only the licences on the allow
+       list in deny.toml, and the release MUST fail when that is not
+       possible.
+       Test: none
+       Since: #309
+
+CLI-69 The release job MUST publish krab-<version>.cdx.json, a CycloneDX
+       1.5 SBOM of package krab and its runtime dependencies on every target,
+       generated by cargo cyclonedx before the checksums and the attestation.
+       Test: none
+       Since: #309
+
 CLI-44 Release notes MUST come from git cliff --latest with cliff.toml, which
        groups commits by their "area:" prefix, takes the subject line only
        and skips merge commits and version bumps.
        Test: none
        Since: #103
+
+CLI-70 Release notes MUST list every commit whose message names a CVE, GHSA
+       or RUSTSEC identifier under a Security heading that comes first,
+       whatever its area prefix.
+       Test: none
+       Since: #309
 
 CLI-45 A tag containing "-" MUST produce a pre-release. When a release for the
        tag already exists, the assets MUST be uploaded to it, replacing
@@ -385,7 +467,7 @@ CLI-48 rust-toolchain.toml MUST pin the toolchain (channel 1.98.1) with the
        runner's rustup reading this file, with no toolchain action, so no
        action pin has to follow a moving branch.
        Test: none
-       Since: #101, #258
+       Since: #101, #205
 
 CLI-49 rust-version in [workspace.package] MUST name the oldest toolchain the
        workspace builds on (1.90) and MUST NOT be repeated in prose.
@@ -427,17 +509,18 @@ CLI-60 Every registered resolver SHOULD be documented under docs/, with
        Test: none
        Since: not met yet (#140)
 
-CLI-54 The release MUST publish a `krab` wheel to PyPI, built with maturin
-       `bindings = "bin"` and uploaded by trusted publishing, from which
-       `python -m krab` runs the binary.
-       Test: none
-       Since: not met yet (#226)
+CLI-54 The release MUST publish a `kapicorp-krab` wheel to PyPI, built with
+       maturin `bindings = "bin"` and uploaded by trusted publishing, from
+       which `krab` and `python -m krab` run the binary.
+       Test: crates/krab/tests/packaging.rs::pypi_distribution_keeps_the_krab_command_and_module (configuration only)
+             release.yml: pypi (partial: alpha.6 built the wheels, but PyPI refused the upload)
+       Since: #246
 
 CLI-55 The Linux release binaries MUST need at most glibc 2.17, the release
        job MUST fail when a binary needs a newer symbol version, and
        README.md MUST state the floor.
-       Test: none
-       Since: not met yet (#225)
+       Test: release.yml: binary, step "Needs at most glibc" (passed in the v2.0.0-alpha.6 release run)
+       Since: #245
 
 CLI-57 docs/ARCHITECTURE.md MUST name in its code map every file an
        extension goes through, and MUST list, for each kind of extension
@@ -470,8 +553,8 @@ CLI-61 Each log line on stderr MUST be logfmt by default (`ts`, `level`,
        with a warning.
        A daemon started by the CLI MUST use the format of the environment
        it inherits.
-       Test: none
-       Since: not met yet (#247)
+       Test: crates/krab/tests/log_format.rs::logs_are_logfmt_by_default_and_json_on_request, crates/krab/tests/log_format.rs::an_unknown_format_falls_back_to_logfmt_with_a_warning, crates/krab/tests/log_format.rs::an_empty_format_is_the_default_without_a_warning (partial: a daemon inheriting the format is not tested)
+       Since: #248
 ```
 
 ## Acceptance criteria
@@ -556,7 +639,10 @@ CLI-EC-7 Dependency policy on an unrelated pull request. The deny job's check
 steps are skipped and the job succeeds; "CI passed" counts skipped as passing.
 
 CLI-EC-8 New advisory. A RustSec advisory published against a locked
-dependency makes the advisories step fail without failing the deny job.
+dependency fails the next weekly advisories run on `main` (CLI-64) and the deny
+job of every later pull request that changes the dependency set, until the
+dependency is updated or the advisory is ignored with a reason (CLI-63). Pull
+requests that do not change the dependency set are not affected (CLI-EC-7).
 
 CLI-EC-9 Release re-run or pre-created release. Assets are uploaded with
 replacement to the existing release (CLI-45); its notes are not rewritten.
@@ -570,7 +656,9 @@ CLI-EC-11 Unknown or empty log format. KRAB_LOG_FORMAT=yaml logs a logfmt
 warning naming the value (`value=yaml`) and continues in logfmt; an empty
 value is the default without a warning (CLI-61). Test:
 crates/krab/tests/log_format.rs::an_unknown_format_falls_back_to_logfmt_with_a_warning
-covers the unknown value; the empty value: none.
+covers the unknown value, and
+crates/krab/tests/log_format.rs::an_empty_format_is_the_default_without_a_warning
+the empty value.
 
 CLI-EC-12 Daemon started by the CLI. The daemon inherits KRAB_LOG_FORMAT from
 the process that spawns it, so its log file uses that format; a daemon
@@ -622,7 +710,8 @@ before parsing arguments.
 
 | asset | content |
 |---|---|
-| `krab-<version>-<target>.tar.gz` | directory `krab-<version>-<target>/` with `krab`, `LICENSE`, `README.md` |
+| `krab-<version>-<target>.tar.gz` | directory `krab-<version>-<target>/` with `krab`, `LICENSE`, `README.md`, `THIRD-PARTY-LICENSES.html` |
+| `krab-<version>.cdx.json` | CycloneDX 1.5 SBOM of package krab (CLI-69) |
 | `krab-vscode-<extension version>.vsix` | the VS Code extension |
 | `SHA256SUMS` | `sha256sum` output over every asset above |
 
@@ -632,18 +721,18 @@ The provenance of an archive is checked with
 ### Job paths
 
 The paths each ci.yml job depends on, for CLI-62. A pattern is an extended
-regular expression matched against each changed path. The test job also
-covers markdown because crates/krab/tests/docs_consistency.rs reads every
-markdown file in the tree.
+regular expression matched against each changed path. The test job covers
+markdown and Python packaging files because the integration tests read them.
 
 | Job | Changed paths |
 |---|---|
 | lint, msrv | `^(crates\|vendor\|\.cargo)/`, `^Cargo\.(toml\|lock)$`, `^rust-toolchain\.toml$` |
-| test | the lint paths, `^tests/`, `\.md$` |
+| test | the lint paths, `^tests/`, `\.md$`, `^pyproject\.toml$`, `^python/` |
 | parity | `^tests/fixtures/` |
 | deny | `^(Cargo\.(toml\|lock)\|deny\.toml\|crates/[^/]+/Cargo\.toml)$` |
 | zizmor | `^\.github/` |
 | vscode | `^editors/vscode/` |
+| specs | every pull request, because it reads the issues the pull request closes, not its paths (CLI-63) |
 
 ### Required check
 
@@ -662,7 +751,6 @@ Branch rules that gate on CI name the single check `CI passed` (CLI-33).
 
 | Requirement | Issue | What `main` does |
 |---|---|---|
-| CLI-61 | #247 | Log lines use tracing-subscriber's human format: the timestamp, level and target are not key/value pairs, values are unquoted, and there is no JSON option |
 | CLI-7, CLI-8, CLI-10, CLI-11 | #41 | There is no `--help-json` (clap rejects it with exit status 2). Exit status distinguishes only success (0), any failure (1) and an argument error (2). Under `--json` diagnostics go to stdout, and non-diagnostic errors and configuration warnings stay plain text on stderr. |
 | CLI-60 | #140 | The registered resolvers are documented only by name in DESIGN.md and in the specs' resolver table |
 | CLI-21 | #141 | The reference version 0.36.3 also appears in Rust sources (`crates/krab-inventory/tests/fixture.rs`, `crates/krab-compile/src/refs/mod.rs`, two tests in `crates/krab/tests`) and in `ci.yml`, outside the markdown-only check, and README.md lines 201 to 202 wrap between "kapitan" and "0.36.3", so the line-based scan misses it. The check compares copies with each other, not with a source. Stale `kapitan` names remain: `crates/krab-inventory/src/python.rs:142` documents `~/.cache/kapitan` where the code uses `krab`, and `crates/krab-compile/src/pyenv.rs:16` documents `$XDG_CACHE_HOME/kapitan/python/<digest>`. |
@@ -670,6 +758,4 @@ Branch rules that gate on CI name the single check `CI passed` (CLI-33).
 | CLI-33 | #171 | The ruleset for `main` has enforcement disabled and there is no classic branch protection, so no check, `CI passed` included, is required before a merge. Needs an admin action. |
 | CLI-52 | #172 | The crate name `krab` on crates.io belongs to an unrelated project. Needs a decision on the published name, if any. |
 | CLI-52 | #43 | The crates are not published (`publish = false`), so there is no library release. |
-| CLI-54 | #226 | No wheel is published; krab ships as release archives only |
-| CLI-55 | #225 | The Linux binaries are built on ubuntu-22.04 (CLI-41) and need `GLIBC_2.34`; README.md says 2.35 |
 | CLI-41 | #44 | No Homebrew formula and no `cargo binstall` metadata; release archives are the only install path. |
