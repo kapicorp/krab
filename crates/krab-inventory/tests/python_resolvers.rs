@@ -105,6 +105,16 @@ fn check_small_fixture(python: &str) {
     );
     assert_eq!(s(&["dflt"]), "dflt", "select default");
     assert!(at(p, &["none"]).value.is_null(), "missing key selects None");
+    assert_eq!(
+        s(&["late_first"]),
+        "hello-${x.y}",
+        "a container argument the pass has not reached is rendered first"
+    );
+    assert_eq!(
+        s(&["late_merged"]),
+        "hello-${x.y}",
+        "the same through a native resolver's result"
+    );
 
     let err = inv.render_named("err").err().expect("fail resolver raises");
     let msg = err.to_string();
