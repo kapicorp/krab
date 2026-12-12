@@ -49,8 +49,15 @@ changed. Link checking therefore runs weekly instead of per pull request (link
 rot happens on other servers), and the dependency policy runs only when the
 dependency set or the policy changed. A pull request that changes the
 dependency set fails on any known advisory in the resulting lockfile, so a
-vulnerable version cannot be merged unnoticed. Advisories published later
-against an unchanged lockfile are caught by a weekly run on `main`.
+vulnerable version cannot be merged unnoticed.
+
+For the same reason `main` should turn red only for a commit that broke it. An
+advisory is published without a commit, so the advisory checks do not run on
+`main` or in a merge queue. A daily run looks for advisories against what
+`main` has locked and reports them in an issue, because GitHub shows a failed
+scheduled run on the newest commit of `main`. Dependabot security updates do
+not replace that run: they follow the GitHub Advisory Database, which had none
+of the five RustSec advisories that turned `main` red on 2026-12-12.
 
 ## Requirements
 
@@ -245,17 +252,19 @@ CLI-23 Any other release version in the documentation MUST be derived at the
 ### Continuous integration
 
 ```text
-CLI-24 .github/workflows/ci.yml MUST run on every pull request and on every
-       push to main. A newer push to a pull request MUST cancel its run in
-       flight; runs on main MUST NOT be cancelled.
+CLI-24 .github/workflows/ci.yml MUST run on every pull request, on every merge
+       queue entry (merge_group) and on every push to main. A newer push to a
+       pull request MUST cancel its run in flight; runs on main and in the
+       merge queue MUST NOT be cancelled.
        Test: none
-       Since: #72, #107 (concurrency)
+       Since: #72, #107 (concurrency), #171 (merge queue)
 
 CLI-62 On a pull request each job in ci.yml MUST run only when the pull
        request changes a path listed for it under Job paths, or changes
-       ci.yml itself. On a push to main every job MUST run.
+       ci.yml itself. On a push to main and in the merge queue every job but
+       specs MUST run.
        Test: ci.yml: changes
-       Since: #260
+       Since: #260, #171 (merge queue)
 
 CLI-63 On a pull request the specs job MUST fail when the pull request
        closes an issue that a requirement in docs/specs still cites as
@@ -289,10 +298,12 @@ CLI-28 The msrv job MUST read rust-version of package krab from cargo
        Test: ci.yml: msrv
        Since: #107
 
-CLI-29 The deny job MUST run cargo deny check licenses bans sources and
-       cargo deny check advisories, both as blocking steps.
+CLI-29 The deny job MUST run cargo deny check licenses bans sources. On a pull
+       request that changes a path listed for deny under Job paths it MUST
+       also run cargo deny check advisories, and on nothing else. Both are
+       blocking steps.
        Test: ci.yml: deny
-       Since: #107, #308 (advisories blocking)
+       Since: #107, #308 (advisories blocking), #171 (pull requests only)
 
 CLI-63 Every entry under [advisories] ignore in deny.toml MUST carry a
        reason that says why the advisory does not apply to krab or why it
@@ -300,12 +311,19 @@ CLI-63 Every entry under [advisories] ignore in deny.toml MUST carry a
        Test: none
        Since: #308
 
-CLI-64 .github/workflows/advisories.yml MUST run cargo deny check advisories
-       and npm audit --omit=dev in editors/vscode every Monday at 06:00 UTC
-       and on manual dispatch, and fail on any advisory. It MUST NOT run on
-       pull requests.
+CLI-64 .github/workflows/advisories.yml MUST run cargo deny check advisories,
+       npm audit --omit=dev in editors/vscode and zizmor with its online
+       audits every day at 06:00 UTC and on manual dispatch, and report each
+       as CLI-71 says. It MUST NOT run on pull requests.
        Test: none
-       Since: #308
+       Since: #308, #171 (daily, zizmor, issues)
+
+CLI-71 A scheduled check that fails or cannot run MUST NOT fail its workflow
+       run. .github/report-issue.sh MUST keep one open issue per check with
+       the output of the check, comment on it when the output changes, and
+       close it when the check passes.
+       Test: none
+       Since: #171
 
 CLI-30 deny.toml MUST allow only the licences it lists, deny wildcard
        dependencies, warn on duplicate versions, and deny any registry other
@@ -313,19 +331,23 @@ CLI-30 deny.toml MUST allow only the licences it lists, deny wildcard
        Test: ci.yml: deny
        Since: #107
 
-CLI-31 The zizmor job MUST lint every workflow file in .github/workflows.
+CLI-31 The zizmor job MUST lint every workflow file in .github/workflows. Its
+       online audits, which look up advisories against the pinned actions,
+       MUST run only on pull requests.
        Test: ci.yml: zizmor
-       Since: #107
+       Since: #107, #171 (online audits)
 
 CLI-32 The vscode job MUST run npm ci and npm run package in editors/vscode
        and keep the .vsix as the workflow artifact krab-vscode.
        Test: ci.yml: vscode
        Since: #72
 
-CLI-65 The vscode job MUST run npm audit --omit=dev and fail on any
-       advisory against a dependency that ships in the .vsix.
+CLI-65 On a pull request that changes package.json or package-lock.json in
+       editors/vscode, and on nothing else, the vscode job MUST run npm audit
+       --omit=dev and fail on any advisory against a dependency that ships in
+       the .vsix.
        Test: ci.yml: vscode
-       Since: #308
+       Since: #308, #171 (pull requests only)
 
 CLI-66 The vscode job MUST fail when a dependency that ships in the .vsix
        declares a licence in package-lock.json that the allow list in
@@ -365,10 +387,10 @@ CLI-37 Dependabot MUST propose cargo, github-actions and editors/vscode npm
        Since: #96, #308 (npm)
 
 CLI-38 .github/workflows/links.yml MUST run lychee with lychee.toml over the
-       repository every Monday at 06:00 UTC and on manual dispatch, and fail
-       on a broken link. It MUST NOT run on pull requests.
+       repository every Monday at 06:00 UTC and on manual dispatch, and report
+       broken links as CLI-71 says. It MUST NOT run on pull requests.
        Test: none
-       Since: #109
+       Since: #109, #171 (issue)
 
 CLI-39 Pull requests MUST be labelled by the paths they touch, per
        .github/labeler.yml (area: inventory, area: compile, area: lsp,
@@ -638,11 +660,18 @@ CLI-EC-6 Explain on a missing path. See CLI-16; the help text gives
 CLI-EC-7 Dependency policy on an unrelated pull request. The deny job's check
 steps are skipped and the job succeeds; "CI passed" counts skipped as passing.
 
-CLI-EC-8 New advisory. A RustSec advisory published against a locked
-dependency fails the next weekly advisories run on `main` (CLI-64) and the deny
-job of every later pull request that changes the dependency set, until the
-dependency is updated or the advisory is ignored with a reason (CLI-63). Pull
-requests that do not change the dependency set are not affected (CLI-EC-7).
+CLI-EC-8 New advisory. An advisory published against a locked crate, an npm
+package that ships in the .vsix or a pinned action opens an issue titled
+"Open advisories: ..." on the next daily run (CLI-64, CLI-71). For a crate the
+issue names the fixed version and the `cargo update` command. `main` and the
+merge queue stay green. Until the dependency is updated, or a RustSec advisory
+is ignored with a reason (CLI-63), the issue stays open and the matching check
+fails every pull request that changes the crates, the npm packages or
+`.github/`. Other pull requests are not affected (CLI-EC-7).
+
+CLI-EC-13 Daily run stopped. GitHub disables scheduled workflows in a public
+repository after 60 days without activity. No issue is opened then; the
+Actions tab shows the workflow as disabled.
 
 CLI-EC-9 Release re-run or pre-created release. Assets are uploaded with
 replacement to the existing release (CLI-45); its notes are not rewritten.
