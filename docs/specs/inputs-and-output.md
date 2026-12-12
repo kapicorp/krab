@@ -227,9 +227,24 @@ OUT-24 copy MUST copy a file into the output directory (or onto the output
 
 OUT-25 remove MUST delete the resolved file or directory tree. A path that
        no longer exists is not an error.
-       Test: none
+       Test: crates/krab/tests/remove_input.rs::remove_deletes_only_in_the_targets_own_build_tree
        Since: 1b9c9c5
 
+OUT-25a remove MUST delete only what lies in the target's own build tree.
+       A match under the repository, such as an installed file in
+       compiled/, MUST be left alone.
+       Test: crates/krab/tests/remove_input.rs::remove_deletes_only_in_the_targets_own_build_tree
+       Since: #298
+```
+
+kapitan deletes every match in every search path, the real
+`compiled/<target>/...` included, and then replaces `compiled/` with its
+temporary tree at the end of a full run, so only the deletion in the
+temporary tree shows. krab installs per target and never replaces
+`compiled/` as a whole, so deleting the live file would remove output of
+another target, or the previous output of a target that then fails (CMP-18).
+
+```text
 OUT-26 external MUST run `sh -c "<input path> <args>"` with
        `${compiled_target_dir}` in the arguments and `env_vars` values
        replaced by the item's output directory. The environment MUST be
@@ -348,8 +363,8 @@ OUT-41 A list MUST be written as PyYAML's `dump_all`: one document per
 OUT-45 A folded scalar MUST read back as the string it was written from.
        When folding per OUT-40 would change the value, the string MUST fall
        back to double quotes.
-       Test: none
-       Since: not met yet (#218)
+       Test: crates/krab-inventory/src/emit/yaml.rs::folded_output_reads_back_unchanged, crates/krab-inventory/src/emit/yaml.rs::folded_long_line_starting_with_a_space_falls_back_to_double_quotes
+       Since: #236
 ```
 
 ### kadet output shapes
@@ -371,8 +386,8 @@ OUT-43 A file's value MUST be written per OUT-41: a mapping as one document,
 OUT-44 A file whose value is a string, under the `yaml` or `json` output
        type, MUST be written as one scalar and MUST produce a warning that
        suggests `output_type: plain`.
-       Test: none
-       Since: not met yet (#126)
+       Test: crates/krab/tests/kadet_output.rs::a_string_file_under_yaml_or_json_warns
+       Since: #237
 ```
 
 ## Acceptance criteria
@@ -490,6 +505,4 @@ package and its modules are listed in the Compile section of
 |---|---|---|
 | OUT-3 | #11 | jsonnet, kustomize and cuelang are not native and need `--backend python`. helm is native since #176 |
 | OUT-29 | #12 | `output_type: toml` fails the item (`output.rs:159`); the jinja2 `toml` filter fails too |
-| OUT-44 | #126 | A kadet file value that is a string (a BaseObj whose root is a string) is written as one scalar document without a warning |
-| OUT-45 | #218 | A line that starts with a space and runs past column 80 is folded as PyYAML folds it (`emit/yaml.rs:1154-1172`), and the file reads back without the line break before the next line and with a new one at the fold |
 | OUT-36 | #202 | `0o644` is read as a string and written unquoted; kapitan reads it as the integer 420 and quotes the string `'0o644'`, an import side effect of yamllint in the reference |

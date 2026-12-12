@@ -173,6 +173,12 @@ CMP-21 Output an item writes outside `compiled/<target path>` MUST NOT be
        discarded silently.
        Test: none
        Since: not met yet (#133)
+
+CMP-58 A target whose path is not a relative path below compiled/, such as
+       the name `.tmp.x` whose path is `/tmp/x`, MUST fail before anything
+       is written or removed for it (D28).
+       Test: crates/krab/tests/output_path.rs::a_target_path_outside_compiled_fails_without_touching_it
+       Since: #303
 ```
 
 ### Item failures
@@ -190,6 +196,11 @@ CMP-22 An item that fails MUST fail its target with
 ### Incremental builds
 
 ```
+CMP-54 An incremental compile MUST write the same files under compiled/,
+       the manifest aside, as a clean compile of the same sources.
+       Test: crates/krab/tests/incremental_equals_clean.rs::incremental_compiles_equal_clean_ones
+       Since: #300
+
 CMP-23 A candidate MUST be compiled when one of these holds, checked in this
        order, and the first that holds is its reason:
          no record                               "never compiled"
@@ -255,9 +266,11 @@ CMP-30 Targets read through the global inventory MUST be recorded by name
 CMP-31 The settings digest MUST cover the search paths, the --flag values,
        the output path, the backend and the native options (refs path,
        embed refs, reveal, indent, rapidyaml, null as empty, multiline
-       style).
-       Test: none
-       Since: 58f8ddd
+       style), with paths relative to the repository, and nothing else: a
+       moved checkout and another `compile.python-timeout` keep the
+       records.
+       Test: crates/krab/tests/incremental_equals_clean.rs::incremental_compiles_equal_clean_ones (partial: the move step)
+       Since: 58f8ddd, #300
 
 CMP-32 The output tree digest MUST cover every file under
        `compiled/<target path>` (relative path and fingerprint), excluding
@@ -299,6 +312,18 @@ CMP-36 A document read MUST be recorded as `parameters.<key>`, another
        that part (`-` when absent).
        Test: crates/krab-compile/src/native.rs::tests::document_part_digests
        Since: #61
+
+CMP-55 A kadet item's digest MUST cover the item and its input path
+       relative to the repository, so the inputs one glob expands to are not
+       reused for one another.
+       Test: crates/krab/tests/incremental_equals_clean.rs::incremental_compiles_equal_clean_ones (the "add a component under a glob" step)
+       Since: #300
+
+CMP-56 A component's lookup of a target that does not exist MUST be
+       recorded with the digest `-`, so creating that target makes the
+       reader stale.
+       Test: crates/krab/tests/incremental_equals_clean.rs::incremental_compiles_equal_clean_ones (the "add a target another one looked up" step)
+       Since: #300
 ```
 
 ### Kadet evaluator isolation
@@ -381,29 +406,37 @@ CMP-50 Every request to a Python worker, kadet evaluator or resolver
        `compile.python-timeout` gives another number of seconds. On expiry
        the worker MUST be killed and the diagnostic MUST name the target
        and the component or resolver.
-       Test: none
-       Since: not met yet (#222)
+       Test: crates/krab/tests/python_timeout.rs::a_kadet_component_past_the_deadline_fails_naming_target_and_component, crates/krab/tests/python_timeout.rs::a_resolver_past_the_deadline_fails_naming_target_and_resolver (partial: the 600 s default is not exercised)
+       Since: #242
 
 CMP-51 When no interpreter is set explicitly, krab MUST try
        `$VIRTUAL_ENV`, `$CONDA_PREFIX`, `.venv` in the project directory or
        its nearest parent, a kapitan PEX on PATH, then `python3`. The
        interpreter chosen MUST be visible in the compile progress line,
        in `krab server status` and in the info log.
-       Test: none
-       Since: not met yet (#223)
+       Test: crates/krab-inventory/src/python.rs::candidates_follow_the_explicit_setting_then_the_environments (partial: the interpreter shown in the progress line, krab server status and the info log is not checked)
+       Since: #243
 
 CMP-52 Every Python runner MUST send its replies on a duplicate of file
        descriptor 1 and point descriptor 1 at stderr before it runs user
        code, so that writes to descriptor 1 from C extensions, `os.write`
        or child processes cannot corrupt the protocol.
-       Test: none
-       Since: not met yet (#221)
+       Test: crates/krab-inventory/tests/python_resolvers.rs::a_resolver_writing_to_fd_1_still_renders, crates/krab/tests/kadet_stdout.rs::a_component_writing_to_fd_1_still_compiles (partial: kapitan_runner.py is not exercised)
+       Since: #241
 
 CMP-53 README.md MUST state the Python versions the runner scripts
        support, and CI MUST run the Python-dependent tests on the oldest
        and the newest of them.
        Test: none
        Since: not met yet (#224)
+
+CMP-57 A runner script krab writes to its cache (the kadet evaluator and
+       its package, the Python backend worker, the resolver worker) MUST be
+       written to a temporary file in the same directory and renamed into
+       place. A cached copy whose content differs from the embedded source
+       MUST be rewritten before it is run.
+       Test: crates/krab-inventory/src/python.rs::tests::a_truncated_runner_script_is_rewritten
+       Since: #304
 ```
 
 ### Manifest
@@ -592,7 +625,3 @@ of [../DESIGN.md](../DESIGN.md).
 | CMP-29 | #152 | Only the executable bit of the mode is hashed, and a symlink is fingerprinted by its target's content, never by where it points |
 | CMP-34 | #184 | A kadet item that reuses a module an earlier item imported records no reads of it, so it can be reused with stale output |
 | CMP-23, CMP-28 | #16 | Reads that krab cannot observe are not tracked: binaries an `external` item runs, network access, the helm binary's version for `input_type: helm` |
-| CMP-50 | #222 | `Worker::call_with` waits for the reply with a blocking `read_line` and no deadline, so a hanging component or resolver hangs `krab compile` and the daemon thread serving it |
-| CMP-51 | #223 | The order is `$KRAB_PYTHON`, the flag or `.kapitan`, a kapitan PEX on PATH, then `python3` (RES-63, CMP-45); `VIRTUAL_ENV`, `CONDA_PREFIX` and a project `.venv` are never consulted |
-| CMP-52 | #221 | The runners replace `sys.stdout` with `sys.stderr`, which covers `print()` but not writes to descriptor 1 from C code, `os.write(1, ...)` or child processes |
-| CMP-53 | #224 | No document states the supported Python versions; CI tests 3.12 only |
