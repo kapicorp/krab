@@ -642,13 +642,29 @@ impl<'a> Evaluator<'a> {
             Prim::Str(s) => Value::Str(s.clone()),
             Prim::Interp(i) => {
                 let r = self.eval_interp(i, at, origin)?;
-                self.to_value(r)
+                self.arg_value(r)?
             }
             Prim::Concat(parts) => {
                 let r = self.eval_text(&Text(parts.clone()), at, origin)?;
                 Value::Str(self.py_str(&r))
             }
         })
+    }
+
+    /// A resolver argument. A lookup that lands on a container is rendered in
+    /// place first, as `resolve_node_at` does before it copies one, so the
+    /// resolver gets the container's values and not the interpolation text of
+    /// those the pass has not reached yet (OmegaConf resolves them on access).
+    /// A native resolver's result is anchored and reads fine either way; a
+    /// Python one gets a detached copy, where the text would be resolved by
+    /// the worker's OmegaConf without the inventory's resolvers.
+    fn arg_value(&mut self, r: Resolved) -> Result<Value> {
+        if let Resolved::At(q) = &r
+            && get(self.root, q).is_some_and(|n| n.value.is_container())
+        {
+            self.resolve_subtree(q)?;
+        }
+        Ok(self.to_value(r))
     }
 
     /// Fully resolve `r` into an owned value, evaluating any interpolation
