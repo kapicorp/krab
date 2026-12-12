@@ -433,10 +433,11 @@ CLI-60 Every registered resolver SHOULD be documented under docs/, with
        Test: none
        Since: not met yet (#140)
 
-CLI-54 The release MUST publish a `krab` wheel to PyPI, built with maturin
-       `bindings = "bin"` and uploaded by trusted publishing, from which
-       `python -m krab` runs the binary.
-       Test: release.yml: pypi (partial: the v2.0.0-alpha.6 run built the wheels, but PyPI refused the upload because no trusted publisher is registered for kapicorp/krab)
+CLI-54 The release MUST publish a `kapicorp-krab` wheel to PyPI, built with
+       maturin `bindings = "bin"` and uploaded by trusted publishing, from
+       which `krab` and `python -m krab` run the binary.
+       Test: crates/krab/tests/packaging.rs::pypi_distribution_keeps_the_krab_command_and_module (configuration only)
+             release.yml: pypi (partial: alpha.6 built the wheels, but PyPI refused the upload)
        Since: #246
 
 CLI-55 The Linux release binaries MUST need at most glibc 2.17, the release
@@ -640,14 +641,13 @@ The provenance of an archive is checked with
 ### Job paths
 
 The paths each ci.yml job depends on, for CLI-62. A pattern is an extended
-regular expression matched against each changed path. The test job also
-covers markdown because crates/krab/tests/docs_consistency.rs reads every
-markdown file in the tree.
+regular expression matched against each changed path. The test job covers
+markdown and Python packaging files because the integration tests read them.
 
 | Job | Changed paths |
 |---|---|
 | lint, msrv | `^(crates\|vendor\|\.cargo)/`, `^Cargo\.(toml\|lock)$`, `^rust-toolchain\.toml$` |
-| test | the lint paths, `^tests/`, `\.md$` |
+| test | the lint paths, `^tests/`, `\.md$`, `^pyproject\.toml$`, `^python/` |
 | parity | `^tests/fixtures/` |
 | deny | `^(Cargo\.(toml\|lock)\|deny\.toml\|crates/[^/]+/Cargo\.toml)$` |
 | zizmor | `^\.github/` |

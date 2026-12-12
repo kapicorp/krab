@@ -65,9 +65,8 @@ jobs:
           }
           rust='^(crates|vendor|\.cargo)/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$'
           match rust "$rust"
-          # The tests read tests/fixtures, and docs_consistency.rs reads every
-          # markdown file in the tree.
-          match test "$rust|^tests/|\.md$"
+          # The tests also read fixtures, markdown and Python package metadata.
+          match test "$rust|^tests/|\.md$|^pyproject\.toml$|^python/"
           match parity '^tests/fixtures/'
           match deny '^(Cargo\.(toml|lock)|deny\.toml|crates/[^/]+/Cargo\.toml)$'
           match zizmor '^\.github/'
