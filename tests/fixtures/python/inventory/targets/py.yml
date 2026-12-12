@@ -22,3 +22,10 @@ parameters:
   types: ${kind:1}-${kind:1.5}-${kind:true}-${kind:null}-${kind:abc}
   dflt: ${missing:nope.x}
   none: ${rootpath:nope}
+  # A container looked up before the pass has rendered its values reaches the
+  # resolver with the values, not their interpolation text.
+  late_first: ${first:${late}}
+  late_merged: ${first:${merge:${late},${nums}}}
+  late:
+    - ${name}-${escape:x.y}
+    - ${..nums}

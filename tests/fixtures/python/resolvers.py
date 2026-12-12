@@ -52,8 +52,13 @@ def missing(key: str, _root_: Container):
     return OmegaConf.select(_root_, key, default="dflt")
 
 
+def first(items):
+    return items[0]
+
+
 def pass_resolvers():
     return {
+        "first": first,
         "upper": upper,
         "add": add,
         "pad": pad,
