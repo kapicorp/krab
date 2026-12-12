@@ -4,7 +4,7 @@
 # builds the `krab` binary for Linux (x86_64, aarch64; glibc 2.17+) and
 # macOS (Intel, Apple silicon), packages the VS Code extension, and creates
 # the release with notes from the commit log, or uploads to it if it exists.
-# The same targets are built as `krab` wheels and published to PyPI.
+# The same targets are built as `kapicorp-krab` wheels and published to PyPI.
 # Tags with a pre-release suffix (`v2.0.0-alpha.1`) are marked pre-release.
 #
 # Run it by hand (workflow_dispatch) to build the artifacts from any branch
