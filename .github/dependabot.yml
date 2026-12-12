@@ -21,6 +21,17 @@ updates:
           - "minor"
           - "patch"
 
+  - package-ecosystem: "npm"
+    directory: "/editors/vscode"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "deps:"
+    labels:
+      - "area: packaging"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
