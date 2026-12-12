@@ -13,6 +13,13 @@ updates:
     labels:
       - "area: packaging"
     open-pull-requests-limit: 3
+    groups:
+      cargo-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -24,4 +31,12 @@ updates:
       prefix: "ci:"
     labels:
       - "area: packaging"
+    open-pull-requests-limit: 3
+    groups:
+      actions-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
