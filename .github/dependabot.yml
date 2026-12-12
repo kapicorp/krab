@@ -13,6 +13,24 @@ updates:
     labels:
       - "area: packaging"
     open-pull-requests-limit: 3
+    groups:
+      cargo-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "npm"
+    directory: "/editors/vscode"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "deps:"
+    labels:
+      - "area: packaging"
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -24,4 +42,12 @@ updates:
       prefix: "ci:"
     labels:
       - "area: packaging"
+    open-pull-requests-limit: 3
+    groups:
+      actions-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 

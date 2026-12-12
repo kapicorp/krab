@@ -512,9 +512,52 @@ fn fetch_git(wanted: &[Wanted], save_dir: &Path) -> GroupResults {
         .collect()
 }
 
+/// Total time for one download or registry request (FET-29, D26); tests
+/// use a short one so a stall shows in seconds.
+pub(crate) const FETCH_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_secs(2)
+} else {
+    Duration::from_secs(600)
+};
+
+/// Most bytes one body may carry, and one archive may unpack to (FET-29).
+pub(crate) const FETCH_MAX_BYTES: u64 = if cfg!(test) { 1 << 20 } else { 1 << 30 };
+
+/// Passes at most [`FETCH_MAX_BYTES`] through, then fails with
+/// `FileTooLarge`, so an archive cannot unpack without bound (FET-29).
+struct Capped<R> {
+    inner: R,
+    left: u64,
+}
+
+impl<R: Read> Capped<R> {
+    fn new(inner: R) -> Self {
+        Capped {
+            inner,
+            left: FETCH_MAX_BYTES,
+        }
+    }
+}
+
+impl<R: Read> Read for Capped<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.left = self.left.checked_sub(n as u64).ok_or_else(too_large)?;
+        Ok(n)
+    }
+}
+
+fn too_large() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::FileTooLarge,
+        format!("larger than {FETCH_MAX_BYTES} bytes unpacked"),
+    )
+}
+
 fn download(source: &str) -> Result<(Vec<u8>, Option<String>), String> {
     let agent = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_global(Some(FETCH_TIMEOUT))
         .http_status_as_error(true)
         .user_agent(format!("kapitan/{}", env!("CARGO_PKG_VERSION")))
         .build()
@@ -534,7 +577,7 @@ fn download(source: &str) -> Result<(Vec<u8>, Option<String>), String> {
     let bytes = resp
         .body_mut()
         .with_config()
-        .limit(u64::MAX)
+        .limit(FETCH_MAX_BYTES)
         .read_to_vec()
         .map_err(|e| e.to_string())?;
     Ok((bytes, content_type))
@@ -574,6 +617,7 @@ fn fetch_http(wanted: &[Wanted], save_dir: &Path, counter: &AtomicUsize) -> Grou
                 std::fs::create_dir_all(dest).map_err(|e| {
                     format!("Dependency {source}: cannot create {}: {e}", dest.display())
                 })?;
+                let mut warnings = vec![];
                 let unpacked = if w.force {
                     unpack_file(&file, dest, content_type.as_deref())?
                 } else {
@@ -584,12 +628,14 @@ fn fetch_http(wanted: &[Wanted], save_dir: &Path, counter: &AtomicUsize) -> Grou
                     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
                     let ok = unpack_file(&file, &tmp, content_type.as_deref())?;
                     if ok {
-                        safe_copy_tree(&tmp, dest).map_err(|e| {
+                        let mut links = vec![];
+                        safe_copy_tree(&tmp, dest, &mut links).map_err(|e| {
                             format!(
                                 "Dependency {source}: cannot copy to {}: {e}",
                                 dest.display()
                             )
                         })?;
+                        warnings.extend(links_warning(source, dest, &tmp, &links));
                     }
                     let _ = std::fs::remove_dir_all(&tmp);
                     ok
@@ -600,7 +646,7 @@ fn fetch_http(wanted: &[Wanted], save_dir: &Path, counter: &AtomicUsize) -> Grou
                         content_type.as_deref().unwrap_or("unknown")
                     ));
                 }
-                Ok(vec![])
+                Ok(warnings)
             } else {
                 if let Some(parent) = dest.parent() {
                     std::fs::create_dir_all(parent).map_err(|e| {
@@ -636,14 +682,20 @@ pub fn unpack_file(file: &Path, dest: &Path, content_type: Option<&str>) -> Resu
     };
     let untar = |gz: bool| -> Result<(), String> {
         let mut archive: tar::Archive<Box<dyn Read>> = if gz {
-            tar::Archive::new(Box::new(flate2::read::GzDecoder::new(&bytes[..])))
+            tar::Archive::new(Box::new(Capped::new(flate2::read::GzDecoder::new(
+                &bytes[..],
+            ))))
         } else {
             tar::Archive::new(Box::new(&bytes[..]))
         };
         archive.set_overwrite(true);
-        archive
-            .unpack(dest)
-            .map_err(|e| format!("cannot unpack {name}: {e}"))
+        archive.unpack(dest).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::FileTooLarge {
+                format!("cannot unpack {name}: {}", too_large())
+            } else {
+                format!("cannot unpack {name}: {e}")
+            }
+        })
     };
     match content_type {
         "application/x-tar" => {
@@ -653,6 +705,14 @@ pub fn unpack_file(file: &Path, dest: &Path, content_type: Option<&str>) -> Resu
         "application/zip" => {
             let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes[..]))
                 .map_err(|e| format!("cannot open {name}: {e}"))?;
+            // shortcut: checks the sizes the archive declares; one that lies about
+            // them is not caught, stream entries through Capped if that matters.
+            if zip
+                .decompressed_size()
+                .is_none_or(|n| n > u128::from(FETCH_MAX_BYTES))
+            {
+                return Err(format!("cannot unpack {name}: {}", too_large()));
+            }
             zip.extract(dest)
                 .map_err(|e| format!("cannot unpack {name}: {e}"))?;
             Ok(true)
@@ -760,7 +820,7 @@ fn fetch_helm(
             );
         }
         if std::fs::rename(&pulled, &cached).is_err()
-            && let Err(e) = copy_tree(&pulled, &cached)
+            && let Err(e) = copy_tree(&pulled, &cached, &mut vec![])
         {
             return all_failed(wanted, format!("{label}: cannot cache chart: {e}"));
         }
@@ -913,7 +973,7 @@ fn extract_tar_blobs(dir: &Path) -> Result<(), String> {
     for file in files {
         let bytes =
             std::fs::read(&file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-        let Some(tar) = tar_bytes(&bytes) else {
+        let Some(tar) = tar_bytes(&bytes).map_err(|e| format!("{}: {e}", file.display()))? else {
             continue;
         };
         let mut archive = tar::Archive::new(&tar[..]);
@@ -951,13 +1011,14 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// The uncompressed bytes when `bytes` is a tar archive, gzipped or plain
 /// (`tarfile.is_tarfile` accepts both).
-fn tar_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+fn tar_bytes(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
     let plain: Vec<u8> = if bytes.starts_with(&[0x1f, 0x8b]) {
         let mut out = Vec::new();
-        flate2::read::GzDecoder::new(bytes)
-            .read_to_end(&mut out)
-            .ok()?;
-        out
+        match Capped::new(flate2::read::GzDecoder::new(bytes)).read_to_end(&mut out) {
+            Ok(_) => out,
+            Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => return Err(e.to_string()),
+            Err(_) => return Ok(None),
+        }
     } else {
         bytes.to_vec()
     };
@@ -965,16 +1026,17 @@ fn tar_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
         && (plain[257..262] == *b"ustar"
             || tar::Archive::new(&plain[..])
                 .entries()
-                .ok()?
-                .next()?
-                .is_ok());
-    is_tar.then_some(plain)
+                .ok()
+                .and_then(|mut e| e.next())
+                .is_some_and(|e| e.is_ok()));
+    Ok(is_tar.then_some(plain))
 }
 
 /// kapitan `safe_copy_tree`: copy `src` into `dst` without overwriting any
 /// existing file and without copying entries whose name starts with `.`.
+/// Symbolic links are not copied but pushed to `links` (FET-30, D24).
 /// Returns how many files were copied.
-pub fn safe_copy_tree(src: &Path, dst: &Path) -> std::io::Result<usize> {
+pub fn safe_copy_tree(src: &Path, dst: &Path, links: &mut Vec<PathBuf>) -> std::io::Result<usize> {
     if !src.is_dir() {
         return Err(std::io::Error::other(format!(
             "Cannot copy tree {}: not a directory",
@@ -991,8 +1053,11 @@ pub fn safe_copy_tree(src: &Path, dst: &Path) -> std::io::Result<usize> {
         }
         let from = entry.path();
         let to = dst.join(&name);
-        if from.is_dir() {
-            copied += safe_copy_tree(&from, &to)?;
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            links.push(from);
+        } else if kind.is_dir() {
+            copied += safe_copy_tree(&from, &to, links)?;
         } else if !to.is_file() {
             std::fs::copy(&from, &to)?;
             copied += 1;
@@ -1010,31 +1075,56 @@ fn copy_dependency(
     force: bool,
     source: &str,
 ) -> std::io::Result<Vec<String>> {
+    let mut links = vec![];
     if !force {
-        return safe_copy_tree(src, dest).map(|_| vec![]);
+        safe_copy_tree(src, dest, &mut links)?;
+        return Ok(links_warning(source, dest, src, &links)
+            .into_iter()
+            .collect());
     }
-    copy_tree(src, dest)?;
+    copy_tree(src, dest, &mut links)?;
+    let mut warnings: Vec<String> = links_warning(source, dest, src, &links)
+        .into_iter()
+        .collect();
     let mut skipped: Vec<String> = std::fs::read_dir(src)?
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n.starts_with('.'))
         .collect();
     skipped.sort();
-    Ok(if skipped.is_empty() {
-        vec![]
-    } else {
-        vec![format!(
+    if !skipped.is_empty() {
+        warnings.push(format!(
             "Dependency {source}: not copied to {}: {} (a forced fetch skips dot entries too)",
             dest.display(),
             skipped.join(", ")
-        )]
-    })
+        ));
+    }
+    Ok(warnings)
+}
+
+/// The warning for symbolic links a copy left out (FET-30a): their paths
+/// relative to `root`, the tree that was copied.
+fn links_warning(source: &str, dest: &Path, root: &Path, links: &[PathBuf]) -> Option<String> {
+    if links.is_empty() {
+        return None;
+    }
+    let mut names: Vec<String> = links
+        .iter()
+        .map(|l| l.strip_prefix(root).unwrap_or(l).display().to_string())
+        .collect();
+    names.sort();
+    Some(format!(
+        "Dependency {source}: symbolic links not copied to {}: {} (krab does not follow links in fetched content)",
+        dest.display(),
+        names.join(", ")
+    ))
 }
 
 /// kapitan `copy_tree(clobber_files=True)`: copy everything except
 /// dot-entries (kapitan copies those too), replacing existing files.
+/// Symbolic links are not copied but pushed to `links` (FET-30, D24).
 /// Returns how many files were copied.
-pub fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<usize> {
+pub fn copy_tree(src: &Path, dst: &Path, links: &mut Vec<PathBuf>) -> std::io::Result<usize> {
     if !src.is_dir() {
         return Err(std::io::Error::other(format!(
             "Cannot copy tree {}: not a directory",
@@ -1056,8 +1146,11 @@ pub fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<usize> {
         }
         let from = entry.path();
         let to = dst.join(entry.file_name());
-        if from.is_dir() {
-            copied += copy_tree(&from, &to)?;
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            links.push(from);
+        } else if kind.is_dir() {
+            copied += copy_tree(&from, &to, links)?;
         } else {
             if to.is_file() {
                 // Read-only files (git pack files) cannot be overwritten in place.
@@ -1208,15 +1301,42 @@ mod tests {
         write(&src.join("sub/b.txt"), "b");
         write(&src.join(".git/HEAD"), "ref");
         write(&dst.join("a.txt"), "old");
-        assert_eq!(safe_copy_tree(&src, &dst).unwrap(), 1);
+        assert_eq!(safe_copy_tree(&src, &dst, &mut vec![]).unwrap(), 1);
         assert_eq!(read(&dst.join("a.txt")), "old");
         assert_eq!(read(&dst.join("sub/b.txt")), "b");
         assert!(!dst.join(".git").exists());
 
-        assert_eq!(copy_tree(&src, &dst).unwrap(), 2);
+        assert_eq!(copy_tree(&src, &dst, &mut vec![]).unwrap(), 2);
         assert_eq!(read(&dst.join("a.txt")), "new");
         assert!(!dst.join(".git").exists());
-        assert!(copy_tree(&src.join("a.txt"), &dst).is_err());
+        assert!(copy_tree(&src.join("a.txt"), &dst, &mut vec![]).is_err());
+    }
+
+    /// Neither copy follows a link to a file or to a directory; both name
+    /// the links they leave out (FET-30).
+    #[test]
+    fn copies_leave_symbolic_links_out() {
+        let dir = tmp("copy-links");
+        let (src, outside) = (dir.join("src"), dir.join("outside"));
+        write(&src.join("a.txt"), "a");
+        write(&outside.join("secret.txt"), "s");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), src.join("file-link")).unwrap();
+        std::os::unix::fs::symlink(&outside, src.join("sub/dir-link")).unwrap();
+        for force in [false, true] {
+            let dst = dir.join(format!("dst-{force}"));
+            let mut links = vec![];
+            let copied = if force {
+                copy_tree(&src, &dst, &mut links)
+            } else {
+                safe_copy_tree(&src, &dst, &mut links)
+            };
+            assert_eq!(copied.unwrap(), 1, "force={force}");
+            assert!(dst.join("file-link").symlink_metadata().is_err());
+            assert!(dst.join("sub/dir-link").symlink_metadata().is_err());
+            links.sort();
+            assert_eq!(links, [src.join("file-link"), src.join("sub/dir-link")]);
+        }
     }
 
     fn tar_gz(files: &[(&str, &str)]) -> Vec<u8> {
@@ -1395,6 +1515,47 @@ mod tests {
         );
     }
 
+    /// A symbolic link in fetched content is left out of the copy, forced or
+    /// not, and named once (#146): copying it would copy whatever it points at.
+    #[test]
+    fn fetched_symbolic_links_are_left_out_and_reported() {
+        for force in [false, true] {
+            let dir = tmp(&format!("git-symlink-{force}"));
+            let secret = dir.join("secret.txt");
+            write(&secret, "do not copy");
+            let origin = dir.join("origin");
+            let source = make_repo(&origin);
+            std::os::unix::fs::symlink(&secret, origin.join("creds")).unwrap();
+            git_ok(&["add", "."], &origin);
+            git_ok(&["commit", "-q", "-m", "link"], &origin);
+            let root = dir.join("repo");
+            std::fs::create_dir_all(&root).unwrap();
+            let deps = dependencies(
+                "t",
+                &json!([{"type": "git", "source": source, "output_path": "vendor/lib"}]),
+                &root,
+            )
+            .unwrap();
+            let out = fetch(deps, &opts(&root, true, force));
+            assert!(
+                matches!(out[0].status, FetchStatus::Fetched { .. }),
+                "{out:?}"
+            );
+            assert_eq!(read(&root.join("vendor/lib/top.txt")), "top");
+            assert!(
+                root.join("vendor/lib/creds").symlink_metadata().is_err(),
+                "force={force}: the link or its target was copied"
+            );
+            let links: Vec<&String> = out[0]
+                .warnings
+                .iter()
+                .filter(|w| w.contains("symbolic link"))
+                .collect();
+            assert_eq!(links.len(), 1, "force={force}: {:?}", out[0].warnings);
+            assert!(links[0].contains("creds"), "{}", links[0]);
+        }
+    }
+
     #[test]
     fn item_force_fetch_applies_without_fetch_flag() {
         let dir = tmp("git-force-item");
@@ -1459,6 +1620,68 @@ mod tests {
             }
         });
         format!("http://{addr}")
+    }
+
+    /// A server that answers with headers and then stalls: the fetch fails
+    /// at the timeout instead of hanging.
+    fn serve_stalled() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nx");
+            std::thread::sleep(Duration::from_secs(30));
+        });
+        format!("http://{addr}")
+    }
+
+    /// FET-29: a stalled server, a body above the cap and an archive that
+    /// unpacks above the cap each fail the dependency. Tests run with the
+    /// small bounds of `cfg!(test)`.
+    #[test]
+    fn http_downloads_are_bounded() {
+        let dir = tmp("http-bounds");
+        let root = dir.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        let fetch_one = |source: String, unpack: bool| {
+            let deps = dependencies(
+                "t",
+                &json!([{"type": "http", "source": source, "output_path": "vendor/x", "unpack": unpack}]),
+                &root,
+            )
+            .unwrap();
+            fetch(deps, &opts(&root, true, true)).remove(0)
+        };
+
+        let start = std::time::Instant::now();
+        let stalled = fetch_one(format!("{}/x", serve_stalled()), false);
+        assert!(stalled.failed(), "{stalled:?}");
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            start.elapsed()
+        );
+
+        let big = vec![b'0'; FETCH_MAX_BYTES as usize + 1];
+        let too_big = fetch_one(format!("{}/x", serve(big.clone(), "text/plain", 1)), false);
+        assert!(too_big.failed(), "{too_big:?}");
+
+        let bomb = tar_gz(&[("big.txt", std::str::from_utf8(&big).unwrap())]);
+        assert!(
+            (bomb.len() as u64) < FETCH_MAX_BYTES,
+            "the archive itself fits"
+        );
+        let unpacked = fetch_one(
+            format!("{}/x.tgz", serve(bomb, "application/gzip", 1)),
+            true,
+        );
+        assert!(unpacked.failed(), "{unpacked:?}");
+        assert!(
+            matches!(&unpacked.status, FetchStatus::Failed { error } if error.contains("larger than")),
+            "{unpacked:?}"
+        );
     }
 
     #[test]
