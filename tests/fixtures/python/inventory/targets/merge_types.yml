@@ -1,0 +1,8 @@
+classes:
+  - merge_types
+parameters:
+  plain_values: [override]
+  config_values: [override]
+  selected_values: [override]
+  nested_plain_values: [override]
+  nested_config_values: [override]

@@ -1,0 +1,17 @@
+parameters:
+  records:
+    a: {enabled: true}
+    b: {enabled: true}
+  base_list: [a, b]
+  alias_to_resolver_list: ${resolver_list}
+  resolver_list: ${filter_keys:records,enabled}
+  node_list: ${base_list}
+  config_list: ${oc.create:[a,b]}
+  merged_list: ${merge:${base_list}}
+  resolver_map: '${dict:[{old: 1}, {keep: 2}]}'
+  config_map: '${oc.create:{old: 1, keep: 2}}'
+  selected_list: ${oc.select:base_list}
+  accessed_list: ${access:base_list}
+  conditional_list: ${if:true,${base_list}}
+  conditional_plain_list: ${if:true,[a,b]}
+  decoded_list: '${oc.decode:"[a,b]"}'

@@ -283,11 +283,21 @@ def _install_shim():
     class Container:  # noqa: D401 - marker type for annotations / isinstance
         """Stand-in for omegaconf.Container."""
 
-    class DictConfig(Container):
+    # Subclasses of dict/list so plain-data code keeps working, and of
+    # Container so `OmegaConf.create(...)` results count as config objects
+    # (the host merges a later value into those, as the real OmegaConf does).
+    class DictConfig(dict, Container):
         pass
 
-    class ListConfig(Container):
+    class ListConfig(list, Container):
         pass
+
+    def _plain(value):
+        if isinstance(value, dict):
+            return {k: _plain(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [_plain(v) for v in value]
+        return value
 
     class OmegaConf:
         @staticmethod
@@ -311,15 +321,22 @@ def _install_shim():
         def to_container(cfg, *args, **kwargs):
             if isinstance(cfg, ConfigProxy):
                 return cfg._materialize()
-            return copy.deepcopy(cfg)
+            return _plain(copy.deepcopy(cfg))
 
         @staticmethod
         def create(obj=None, *args, **kwargs):
-            return copy.deepcopy({} if obj is None else obj)
+            value = copy.deepcopy({} if obj is None else obj)
+            if isinstance(value, ConfigProxy):
+                value = value._materialize()
+            if isinstance(value, dict):
+                return DictConfig(value)
+            if isinstance(value, list):
+                return ListConfig(value)
+            return value
 
         @staticmethod
         def is_config(obj):
-            return isinstance(obj, ConfigProxy)
+            return isinstance(obj, (ConfigProxy, Container))
 
         @staticmethod
         def is_dict(obj):
@@ -362,6 +379,10 @@ def _install_shim():
     module.ListConfig = ListConfig
     module.MISSING = "???"
     sys.modules["omegaconf"] = module
+    # `_wrap` and the result report go through OC, so lookups hand resolvers
+    # config objects and a `create(...)` result merges, as with the real one.
+    global OC
+    OC = OmegaConf
 
 
 SHIM_REGISTERED = {}
@@ -476,10 +497,10 @@ def op_call(req):
         raise KeyError(f"unknown resolver {name!r}")
     node = req.get("node") or {}
     args = list(req.get("args") or [])
-    kinds = req.get("arg_kinds") or []
+    configs = req.get("arg_configs") or []
     for i, value in enumerate(args):
-        kind = kinds[i] if i < len(kinds) else "computed"
-        if kind != "literal" and isinstance(value, (dict, list)):
+        is_config = configs[i] if i < len(configs) else False
+        if is_config and isinstance(value, (dict, list)):
             args[i] = _wrap(value)
     wants = _wants(func)
     kwargs = {}
@@ -491,7 +512,10 @@ def op_call(req):
     if "_node_" in wants:
         kwargs["_node_"] = NodeProxy(node, parent)
     result = func(*args, **kwargs)
-    return {"ok": True, "value": _to_plain(result)}
+    is_config = isinstance(result, ConfigProxy) or (
+        OC is not None and OC.is_config(result)
+    )
+    return {"ok": True, "value": _to_plain(result), "is_config": is_config}
 
 
 def main():

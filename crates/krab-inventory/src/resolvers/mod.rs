@@ -159,11 +159,23 @@ pub struct Ctx<'c, 'a> {
     pub resolver: &'c str,
     /// One entry per argument.
     pub arg_kinds: Vec<ArgKind>,
+    /// Whether each evaluated argument is an OmegaConf node/container.
+    pub(crate) arg_configs: Vec<bool>,
+    /// Whether this resolver returned an OmegaConf container rather than a plain value.
+    pub(crate) result_is_config: bool,
 }
 
 impl Ctx<'_, '_> {
     pub fn arg_kind(&self, i: usize) -> ArgKind {
         self.arg_kinds.get(i).copied().unwrap_or(ArgKind::Computed)
+    }
+
+    pub(crate) fn arg_is_config(&self, i: usize) -> bool {
+        self.arg_configs.get(i).copied().unwrap_or(false)
+    }
+
+    pub(crate) fn mark_config_result(&mut self) {
+        self.result_is_config = true;
     }
 
     /// Key of the node being resolved (`${key:}`), `None` at the root.
@@ -208,6 +220,22 @@ impl Ctx<'_, '_> {
         }
     }
 
+    /// Select a value while retaining whether it is an OmegaConf container.
+    pub(crate) fn select_with_kind(&mut self, key: &str) -> Result<Option<Value>, ResolverError> {
+        let parent = self.at.parent().unwrap_or_default();
+        let r = self.ev.select_key(&parent, key, &self.at, self.origin)?;
+        match r {
+            Some(r) => {
+                self.result_is_config = matches!(
+                    r,
+                    crate::interp::eval::Resolved::At(_) | crate::interp::eval::Resolved::Config(_)
+                );
+                Ok(Some(self.ev.deep_value(r)?))
+            }
+            None => Ok(None),
+        }
+    }
+
     /// Like [`Ctx::select`] with an explicit list of keys (no splitting on dots).
     pub fn select_keys(&mut self, keys: &[String]) -> Result<Option<Value>, ResolverError> {
         let r = match self
@@ -218,7 +246,13 @@ impl Ctx<'_, '_> {
             r => r?,
         };
         match r {
-            Some(r) => Ok(Some(self.ev.deep_value(r)?)),
+            Some(r) => {
+                self.result_is_config = matches!(
+                    r,
+                    crate::interp::eval::Resolved::At(_) | crate::interp::eval::Resolved::Config(_)
+                );
+                Ok(Some(self.ev.deep_value(r)?))
+            }
             None => Ok(None),
         }
     }

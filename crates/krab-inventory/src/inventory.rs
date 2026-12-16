@@ -903,7 +903,12 @@ impl MergeDeref for EvalDeref<'_> {
             false,
         );
         let r = ev.deref_at(at).ok()?;
-        ev.deep_value(r).ok()
+        match r {
+            crate::interp::eval::Resolved::At(_) | crate::interp::eval::Resolved::Config(_) => {
+                ev.deep_value(r).ok()
+            }
+            crate::interp::eval::Resolved::Owned(_) => None,
+        }
     }
 }
 

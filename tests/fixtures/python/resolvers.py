@@ -56,6 +56,22 @@ def first(items):
     return items[0]
 
 
+def plain_list():
+    return ["a", "b"]
+
+
+def config_list():
+    return OmegaConf.create(["a", "b"])
+
+
+def selected_config(key: str, _root_: Container):
+    return OmegaConf.select(_root_, key)
+
+
+def identity(value):
+    return value
+
+
 def pass_resolvers():
     return {
         "first": first,
@@ -70,4 +86,8 @@ def pass_resolvers():
         "kind": kind,
         "fail": fail,
         "missing": missing,
+        "plain_list": plain_list,
+        "config_list": config_list,
+        "selected_config": selected_config,
+        "identity": identity,
     }

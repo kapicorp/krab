@@ -27,6 +27,8 @@ use crate::value::{Map, Node, Value};
 pub enum Resolved {
     At(KeyPath),
     Owned(Value),
+    /// A detached OmegaConf container returned by a resolver.
+    Config(Value),
 }
 
 /// Provenance record: how a `${...}` at `path` was resolved.
@@ -201,7 +203,7 @@ impl<'a> Evaluator<'a> {
                 }
                 Some(q)
             }
-            Resolved::Owned(value) => {
+            Resolved::Owned(value) | Resolved::Config(value) => {
                 if self.still_holds(path, &expr) {
                     *get_mut(self.root, path).unwrap() = Node::new(value, origin);
                 }
@@ -344,7 +346,7 @@ impl<'a> Evaluator<'a> {
             Resolved::At(q) => get(self.root, q)
                 .map(|n| n.value.py_str())
                 .unwrap_or_default(),
-            Resolved::Owned(v) => v.py_str(),
+            Resolved::Owned(v) | Resolved::Config(v) => v.py_str(),
         }
     }
 
@@ -353,7 +355,7 @@ impl<'a> Evaluator<'a> {
             Resolved::At(q) => get(self.root, &q)
                 .map(|n| n.value.clone())
                 .unwrap_or(Value::Null),
-            Resolved::Owned(v) => v,
+            Resolved::Owned(v) | Resolved::Config(v) => v,
         }
     }
 
@@ -436,8 +438,16 @@ impl<'a> Evaluator<'a> {
                 let name = parts.join(".");
                 let mut values = Vec::with_capacity(args.len());
                 let mut kinds = Vec::with_capacity(args.len());
+                let mut configs = Vec::with_capacity(args.len());
                 for a in args {
-                    values.push(self.eval_element(a, at, origin)?);
+                    if let Element::Prim(Prim::Interp(i)) = a {
+                        let result = self.eval_interp(i, at, origin)?;
+                        configs.push(matches!(result, Resolved::At(_) | Resolved::Config(_)));
+                        values.push(self.arg_value(result)?);
+                    } else {
+                        configs.push(false);
+                        values.push(self.eval_element(a, at, origin)?);
+                    }
                     kinds.push(match a {
                         Element::Prim(Prim::Interp(i)) => match **i {
                             Interp::Node { .. } => crate::resolvers::ArgKind::Node,
@@ -469,8 +479,11 @@ impl<'a> Evaluator<'a> {
                     origin,
                     resolver: &name,
                     arg_kinds: kinds,
+                    arg_configs: configs,
+                    result_is_config: false,
                 };
                 match resolver(&mut ctx, &values) {
+                    Ok(v) if ctx.result_is_config && v.is_container() => Ok(Resolved::Config(v)),
                     Ok(v) => Ok(Resolved::Owned(v)),
                     Err(e) => match e {
                         crate::resolvers::ResolverError::Message(msg) => Err(self.err(
@@ -574,7 +587,7 @@ impl<'a> Evaluator<'a> {
                         Resolved::At(cp)
                     }
                 }
-                Resolved::Owned(v) => {
+                Resolved::Owned(v) | Resolved::Config(v) => {
                     let child = match &v {
                         Value::Map(m) => m.get(key).map(|n| n.value.clone()),
                         Value::List(l) => key.trim().parse::<i64>().ok().and_then(|mut idx| {
@@ -593,7 +606,7 @@ impl<'a> Evaluator<'a> {
             };
             let missing = match &cur {
                 Resolved::At(p) => get(self.root, p).is_some_and(|n| is_missing(&n.value)),
-                Resolved::Owned(v) => is_missing(v),
+                Resolved::Owned(v) | Resolved::Config(v) => is_missing(v),
             };
             if missing {
                 return Err(self.err(
@@ -672,7 +685,7 @@ impl<'a> Evaluator<'a> {
     /// writing back.
     pub(crate) fn deep_value(&mut self, r: Resolved) -> Result<Value> {
         match r {
-            Resolved::Owned(v) => Ok(v),
+            Resolved::Owned(v) | Resolved::Config(v) => Ok(v),
             Resolved::At(q) => {
                 let v = get(self.root, &q).unwrap().value.clone();
                 self.deep_resolve_value(v, &q)
