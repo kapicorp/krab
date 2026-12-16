@@ -2,7 +2,9 @@
 #
 # On a schedule rather than per pull request: link rot happens on someone
 # else's server, so a pull request that changed nothing relevant should not
-# fail for it. Run it by hand from the Actions tab to check before a release.
+# fail for it. Broken links are reported in an issue: a failed scheduled run
+# would mark the newest commit of main as broken. Run it by hand from the
+# Actions tab to check before a release.
 name: Links
 
 on:
@@ -18,11 +20,20 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+      - id: lychee
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
           args: --no-progress --config lychee.toml .
-          fail: true
+          fail: false
+      - name: Report broken links
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS: ${{ steps.lychee.outputs.exit_code }}
+        run: >-
+          .github/report-issue.sh "Broken links in the documentation"
+          bash -c 'cat lychee/out.md; exit "$STATUS"'

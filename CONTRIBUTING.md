@@ -136,7 +136,8 @@ package and install it.
 
 ## CI and releases
 
-`.github/workflows/ci.yml` runs on every pull request and push to `main`:
+`.github/workflows/ci.yml` runs on every pull request, merge queue entry and
+push to `main`:
 `cargo fmt --check` and `cargo clippy --all-targets` with warnings denied,
 `cargo test` on Linux and macOS, the reference-parity job described under
 Tests, a `cargo check` on the oldest toolchain `rust-version` claims,
