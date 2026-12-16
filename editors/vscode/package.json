@@ -37,6 +37,6 @@
     ]
   },
   "dependencies": { "vscode-languageclient": "^9.0.1" },
-  "devDependencies": { "@types/vscode": "^1.85.0", "@vscode/vsce": "^3.0.0" },
+  "devDependencies": { "@types/vscode": "^1.85.0", "@vscode/vsce": "^4.1.1" },
   "scripts": { "package": "cp ../../LICENSE LICENSE && vsce package --out krab-vscode-$npm_package_version.vsix" }
 }
