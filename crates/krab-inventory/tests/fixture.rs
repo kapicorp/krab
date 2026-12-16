@@ -127,10 +127,7 @@ fn single_target_render_touches_only_its_closure() {
 /// name here is called or no longer registered.
 const UNCALLED_RESOLVERS: &[&str] = &[
     "oc.env",
-    "oc.decode",
-    "oc.create",
     "oc.deprecated",
-    "access",
     "yaml",
     "from_file",
     "filename",
@@ -141,7 +138,6 @@ const UNCALLED_RESOLVERS: &[&str] = &[
     "pluck",
     "nested_dict_to_list_of_dicts",
     "select_fields",
-    "filter_keys",
     "join",
     "join_quoted",
 ];

@@ -187,6 +187,57 @@ fn fixture_inventory_matches_the_reference_through_python() {
     assert!(checked >= 3);
 }
 
+fn check_resolver_merge_types(python: &str) {
+    let root = fixtures().join("python");
+    let registry = registry_with(root.join("resolvers.py"), python, false);
+    let inv = Inventory::new(
+        InventoryConfig::new(root.join("inventory")),
+        Arc::new(registry),
+    );
+    let target = inv.render_named("merge_types").expect("render merge_types");
+    let value = |name: &str| at(&target.parameters, &[name]).value.to_json();
+    assert_eq!(value("plain_values"), serde_json::json!(["override"]));
+    assert_eq!(
+        value("config_values"),
+        serde_json::json!(["a", "b", "override"])
+    );
+    assert_eq!(
+        value("selected_values"),
+        serde_json::json!(["a", "b", "override"])
+    );
+    assert_eq!(
+        value("nested_plain_values"),
+        serde_json::json!(["override"])
+    );
+    assert_eq!(
+        value("nested_config_values"),
+        serde_json::json!(["a", "b", "override"])
+    );
+}
+
+#[test]
+fn resolver_results_preserve_omegaconf_container_identity_during_merge() {
+    let python = std::env::var("KRAB_TEST_OMEGACONF_PYTHON").unwrap_or_else(|_| "python3".into());
+    if !Command::new(&python)
+        .args(["-c", "import omegaconf"])
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        skip("python with omegaconf not available");
+        return;
+    }
+    check_resolver_merge_types(&python);
+}
+
+#[test]
+fn stand_in_resolver_results_preserve_container_identity_during_merge() {
+    if !python_has(&["-S"], "sys") || python_has(&["-S"], "omegaconf") {
+        skip("python3 -S not usable for the stand-in test");
+        return;
+    }
+    check_resolver_merge_types("python3 -S");
+}
+
 #[test]
 fn prefer_native_keeps_the_rust_resolver() {
     if !python_has(&[], "sys") {

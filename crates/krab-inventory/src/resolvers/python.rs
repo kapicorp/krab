@@ -373,6 +373,7 @@ impl PythonResolvers {
             "name": name,
             "args": args.iter().map(Value::to_json).collect::<Vec<_>>(),
             "arg_kinds": ctx.arg_kinds.iter().map(kind_name).collect::<Vec<_>>(),
+            "arg_configs": ctx.arg_configs,
             "node": {
                 "key": key_json(ctx.key()),
                 "full_key": ctx.full_key(),
@@ -393,6 +394,9 @@ impl PythonResolvers {
             match outcome {
                 Ok(msg) => {
                     self.release(worker);
+                    if msg.get("is_config").and_then(Json::as_bool) == Some(true) {
+                        ctx.mark_config_result();
+                    }
                     return Ok(Value::from(msg.get("value").cloned().unwrap_or(Json::Null)));
                 }
                 Err(WorkerError::Failed { error, traceback }) => {

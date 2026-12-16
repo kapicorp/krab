@@ -1,0 +1,15 @@
+classes:
+  - resolver_merge
+parameters:
+  alias_to_resolver_list: [override]
+  resolver_list: [override]
+  node_list: [override]
+  config_list: [override]
+  merged_list: [override]
+  resolver_map: {new: 3}
+  config_map: {new: 3}
+  selected_list: [override]
+  accessed_list: [override]
+  conditional_list: [override]
+  conditional_plain_list: [override]
+  decoded_list: [override]

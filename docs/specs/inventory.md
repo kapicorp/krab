@@ -201,11 +201,18 @@ INV-24 Merging a list into a list MUST append the source items not already
        Since: 319ca84
 
 INV-25 Merging a container onto a string containing `${` MUST evaluate the
-       string against the tree merged so far. If that yields a container,
-       the container MUST be copied in and the source merged into the copy;
-       otherwise the source MUST replace the string.
-       Test: crates/krab-inventory/src/merge.rs::tests::interpolation_dereferenced_then_merged, crates/krab-inventory/src/merge.rs::tests::interpolation_replaced_by_container_without_deref
-       Since: 319ca84
+       string against the tree merged so far. If that yields an OmegaConf
+       container, the container MUST be copied in and the source merged into
+       the copy; otherwise the source MUST replace the string. An OmegaConf
+       container is a node of the tree (`${a.b}`, `oc.select`, `access`,
+       `oc.deprecated`) or a resolver result that is a config object
+       (`oc.create`, `merge`, `oc.dict.keys`/`values`, `if`/`ifelse` or
+       `dict` passing one through, a Python resolver returning a
+       `DictConfig`/`ListConfig`). A plain Python list or dict returned by a
+       resolver (`filter_keys`, `dict` of a literal, `oc.decode`) is not, so
+       a list merged onto it replaces it rather than extending it.
+       Test: crates/krab-inventory/src/merge.rs::tests::interpolation_dereferenced_then_merged, crates/krab-inventory/src/merge.rs::tests::interpolation_replaced_by_container_without_deref, tests/fixtures/inventory/targets/resolver_merge.yml run by crates/krab-inventory/tests/fixture.rs::renders_like_the_reference, crates/krab-inventory/tests/python_resolvers.rs::resolver_results_preserve_omegaconf_container_identity_during_merge
+       Since: 319ca84; resolver results distinguished since #341
 
 INV-26 Any other combination MUST replace the destination with the
        source, subject to INV-27.
