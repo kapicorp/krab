@@ -89,11 +89,11 @@ impl CompileOptions {
             "native": {
                 "refs_path": rel(&n.refs_path),
                 "embed_refs": n.embed_refs,
-                "reveal": n.reveal,
-                "indent": n.indent,
-                "rapidyaml": n.use_rapidyaml,
-                "null_as_empty": n.null_as_empty,
-                "multiline": format!("{:?}", n.multiline),
+                "reveal": n.writer.reveal,
+                "indent": n.writer.indent,
+                "rapidyaml": n.writer.use_rapidyaml,
+                "null_as_empty": n.writer.null_as_empty,
+                "multiline": format!("{:?}", n.writer.multiline),
             },
         });
         digest_str(&repr.to_string())

@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use clap::Args;
 use krab_compile::fetch::DEPENDENCIES_PATH;
+use krab_compile::output::WriterOptions;
 use krab_compile::{
     Backend, CompileOptions, DocProvider, DocSource, Event, FetchStatus, NativeOptions, PythonCmd,
     PythonEnv, PythonProbe, Selection, Status,
@@ -187,14 +188,16 @@ pub fn run(app: &App, args: CompileArgs) -> Result<(), Failure> {
         search_paths: search_paths.clone(),
         refs_path,
         embed_refs: args.embed_refs || app.dot.compile_bool("embed-refs").unwrap_or(false),
-        reveal,
-        indent: app.dot.compile_int("indent").unwrap_or(2).max(0) as usize,
-        use_rapidyaml: app.dot.compile_bool("yaml-use-rapidyaml").unwrap_or(false),
-        null_as_empty: app
-            .dot
-            .compile_bool("yaml-dump-null-as-empty")
-            .unwrap_or(false),
-        multiline,
+        writer: WriterOptions {
+            reveal,
+            indent: app.dot.compile_int("indent").unwrap_or(2).max(0) as usize,
+            use_rapidyaml: app.dot.compile_bool("yaml-use-rapidyaml").unwrap_or(false),
+            null_as_empty: app
+                .dot
+                .compile_bool("yaml-dump-null-as-empty")
+                .unwrap_or(false),
+            multiline,
+        },
         python_timeout: app.dot.python_timeout(),
     };
     let opts = CompileOptions {
