@@ -19,9 +19,14 @@ pub fn register(r: &mut Registry) {
 fn select(ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
     arity("oc.select", args, 1, 2)?;
     let key = as_str("oc.select", args, 0)?.to_string();
-    match ctx.select(&key)? {
+    match ctx.select_with_kind(&key)? {
         Some(v) => Ok(v),
-        None => Ok(args.get(1).cloned().unwrap_or(Value::Null)),
+        None => {
+            if ctx.arg_is_config(1) {
+                ctx.mark_config_result();
+            }
+            Ok(args.get(1).cloned().unwrap_or(Value::Null))
+        }
     }
 }
 
@@ -71,8 +76,9 @@ fn decode(ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
     }
 }
 
-fn create(_ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
+fn create(ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
     arity("oc.create", args, 1, 1)?;
+    ctx.mark_config_result();
     Ok(args[0].clone())
 }
 
@@ -84,7 +90,7 @@ fn deprecated(ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
     });
     let old = ctx.full_key();
     ctx.warn(message.replace("$OLD_KEY", &old).replace("$NEW_KEY", &key));
-    match ctx.select(&key)? {
+    match ctx.select_with_kind(&key)? {
         Some(v) => Ok(v),
         None => Err(format!("in oc.deprecated resolver at '{old}': key not found: '{key}'").into()),
     }
@@ -107,6 +113,7 @@ fn dict_input(ctx: &mut Ctx, name: &str, args: &[Value]) -> Result<(String, Valu
 fn dict_keys(ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
     let (_, dict) = dict_input(ctx, "oc.dict.keys", args)?;
     let Value::Map(m) = dict else { unreachable!() };
+    ctx.mark_config_result();
     Ok(Value::List(
         m.keys()
             .map(|k| Node::new(Value::Str(k.clone()), ctx.origin))
@@ -119,6 +126,7 @@ fn dict_keys(ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
 fn dict_values(ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
     let (key, dict) = dict_input(ctx, "oc.dict.values", args)?;
     let Value::Map(m) = dict else { unreachable!() };
+    ctx.mark_config_result();
     let key = if key.starts_with('.') {
         format!(".{key}")
     } else {

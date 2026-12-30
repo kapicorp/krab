@@ -1,0 +1,7 @@
+parameters:
+  base_values: [a, b]
+  plain_values: ${plain_list:}
+  config_values: ${config_list:}
+  selected_values: ${selected_config:base_values}
+  nested_plain_values: ${identity:${plain_list:}}
+  nested_config_values: ${identity:${config_list:}}

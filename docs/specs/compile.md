@@ -265,8 +265,9 @@ CMP-30 Targets read through the global inventory MUST be recorded by name
 
 CMP-31 The settings digest MUST cover the search paths, the --flag values,
        the output path, the backend and the native options (refs path,
-       embed refs, reveal, indent, rapidyaml, null as empty, multiline
-       style), with paths relative to the repository, and nothing else: a
+       embed refs and the writer options: reveal, indent, rapidyaml, null
+       as empty, multiline style), with paths relative to the repository,
+       and nothing else: a
        moved checkout and another `compile.python-timeout` keep the
        records.
        Test: crates/krab/tests/incremental_equals_clean.rs::incremental_compiles_equal_clean_ones (partial: the move step)

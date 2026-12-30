@@ -1,0 +1,75 @@
+applications: []
+classes:
+  - resolver_merge
+exports: {}
+parameters:
+  _kapitan_:
+    name:
+      full: resolver_merge
+      parts:
+        - resolver_merge
+      path: resolver_merge
+      short: resolver_merge
+  _reclass_:
+    name:
+      full: resolver_merge
+      parts:
+        - resolver_merge
+      path: resolver_merge
+      short: resolver_merge
+  accessed_list:
+    - a
+    - b
+    - override
+  alias_to_resolver_list:
+    - override
+  base_list:
+    - a
+    - b
+  conditional_list:
+    - a
+    - b
+    - override
+  conditional_plain_list:
+    - override
+  config_list:
+    - a
+    - b
+    - override
+  config_map:
+    keep: 2
+    new: 3
+    old: 1
+  decoded_list:
+    - override
+  kapitan:
+    compile: []
+    dependencies: []
+    labels: {}
+    secrets: null
+    target_full_path: ''
+    validate: []
+    vars:
+      target: null
+  merged_list:
+    - a
+    - b
+    - override
+  node_list:
+    - a
+    - b
+    - override
+  records:
+    a:
+      enabled: true
+    b:
+      enabled: true
+  resolver_list:
+    - override
+  resolver_map:
+    new: 3
+  selected_list:
+    - a
+    - b
+    - override
+resolved: false

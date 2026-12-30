@@ -154,6 +154,7 @@ fn merge(ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
             &mut log,
         );
     }
+    ctx.mark_config_result();
     Ok(acc.value)
 }
 
@@ -173,6 +174,9 @@ fn to_dict(ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
         ArgKind::Computed => i.value.is_container(),
     });
     if ctx.arg_kind(0) != ArgKind::Literal || !convertible {
+        if ctx.arg_is_config(0) {
+            ctx.mark_config_result();
+        }
         return Ok(args[0].clone());
     }
     let mut out = Map::new();
@@ -315,22 +319,25 @@ fn from_file(ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
     }
 }
 
-fn cond_if(_ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
+fn cond_if(ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
     arity("if", args, 2, 2)?;
     Ok(if args[0].truthy() {
+        if ctx.arg_is_config(1) {
+            ctx.mark_config_result();
+        }
         args[1].clone()
     } else {
         Value::Map(Map::new())
     })
 }
 
-fn cond_ifelse(_ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
+fn cond_ifelse(ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
     arity("ifelse", args, 3, 3)?;
-    Ok(if args[0].truthy() {
-        args[1].clone()
-    } else {
-        args[2].clone()
-    })
+    let index = if args[0].truthy() { 1 } else { 2 };
+    if ctx.arg_is_config(index) {
+        ctx.mark_config_result();
+    }
+    Ok(args[index].clone())
 }
 
 fn cond_not(_ctx: &mut Ctx, args: &[Value]) -> ResolverResult {
