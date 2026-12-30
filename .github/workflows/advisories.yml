@@ -1,44 +1,48 @@
-# Checks the locked dependencies against published advisories.
+# Checks the locked dependencies and the pinned actions against published
+# advisories.
 #
-# Pull requests that change dependencies are already blocked on advisories in
-# ci.yml. This catches the ones published later against a lockfile nobody
-# touched. Run it by hand from the Actions tab to check before a release.
+# Pull requests that change them are already blocked on advisories in ci.yml.
+# This catches the ones published later, and reports them in an issue per
+# check: a failed scheduled run would mark the newest commit of main as broken.
+# Run it by hand from the Actions tab to check before a release.
 name: Advisories
 
 on:
   schedule:
-    - cron: '0 6 * * 1'
+    - cron: '0 6 * * *'
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
-  cargo:
-    name: Rust advisories
+  report:
+    name: Report advisories
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+      - uses: taiki-e/install-action@4076c08d76dba979c11a7285295b0716c1d67908 # v2.87.15
         with:
-          command: check advisories
-
-  npm:
-    name: VS Code extension advisories
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: editors/vscode
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 22
-      - run: npm audit --omit=dev
+          tool: cargo-deny,zizmor
+      # Before cargo deny, so that the download does not end up in the issue.
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Rust crates
+        run: >-
+          .github/report-issue.sh "Open advisories: Rust crates"
+          cargo deny --color never check --hide-inclusion-graph advisories
+      - name: VS Code extension
+        run: >-
+          .github/report-issue.sh "Open advisories: VS Code extension"
+          npm --prefix editors/vscode audit --omit=dev
+      # Reads GH_TOKEN for the audits that look up advisories.
+      - name: GitHub Actions
+        run: >-
+          .github/report-issue.sh "Open advisories: GitHub Actions"
+          zizmor --quiet --color never .

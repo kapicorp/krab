@@ -1,17 +1,20 @@
-# Checks every pull request and every push to main: formatting and clippy,
-# the unit and fixture tests on Linux and macOS (the Python resolver tests
-# need python3), and that the VS Code extension still packages.
+# Checks every pull request, every merge queue entry and every push to main:
+# formatting and clippy, the unit and fixture tests on Linux and macOS (the
+# Python resolver tests need python3), and that the VS Code extension still
+# packages.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
 
 # A new push to a pull request makes the run in flight pointless. Runs on main
-# are not cancelled: they are what the cache is saved from.
+# are not cancelled: they are what the cache is saved from. Each gets a group
+# of its own, because a group keeps only one waiting run and cancels the rest.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
@@ -26,8 +29,8 @@ env:
 jobs:
   changes:
     # On a pull request each job below runs only when the change touches a
-    # path it reads (CLI-62 lists them). A push to main, or a change to this
-    # file, runs every job.
+    # path it reads (CLI-62 lists them). A push to main, a merge queue entry,
+    # or a change to this file, runs every job.
     name: Changed paths
     runs-on: ubuntu-latest
     permissions:
@@ -37,6 +40,8 @@ jobs:
       test: ${{ steps.paths.outputs.test }}
       parity: ${{ steps.paths.outputs.parity }}
       deny: ${{ steps.paths.outputs.deny }}
+      advisories: ${{ steps.paths.outputs.advisories }}
+      npm_audit: ${{ steps.paths.outputs.npm_audit }}
       zizmor: ${{ steps.paths.outputs.zizmor }}
       vscode: ${{ steps.paths.outputs.vscode }}
     steps:
@@ -51,6 +56,7 @@ jobs:
           BASE: ${{ github.base_ref }}
         run: |
           all=true
+          : > "$RUNNER_TEMP/changed"
           if [ "$EVENT" = "pull_request" ]; then
             git fetch --depth=1 origin "$BASE"
             git diff --name-only "origin/$BASE" HEAD > "$RUNNER_TEMP/changed"
@@ -68,9 +74,15 @@ jobs:
           # The tests also read fixtures, markdown and Python package metadata.
           match test "$rust|^tests/|\.md$|^pyproject\.toml$|^python/"
           match parity '^tests/fixtures/'
-          match deny '^(Cargo\.(toml|lock)|deny\.toml|crates/[^/]+/Cargo\.toml)$'
+          deny='^(Cargo\.(toml|lock)|deny\.toml|crates/[^/]+/Cargo\.toml)$'
+          match deny "$deny"
           match zizmor '^\.github/'
           match vscode '^editors/vscode/'
+          # A new advisory fails these without a commit, so they run only on a
+          # pull request that changes the dependencies. advisories.yml covers main.
+          all=false
+          match advisories "$deny"
+          match npm_audit '^editors/vscode/package(-lock)?\.json$'
 
   lint:
     name: Format and clippy
@@ -178,8 +190,7 @@ jobs:
 
   deny:
     # Licences, duplicate and wildcard dependencies, the registries they come
-    # from, and known advisories. advisories.yml catches advisories published
-    # after the merge.
+    # from, and on a pull request that changes them, known advisories.
     name: Dependency policy
     needs: changes
     if: needs.changes.outputs.deny == 'true'
@@ -195,6 +206,7 @@ jobs:
         with:
           command: check licenses bans sources
       - name: Advisories
+        if: needs.changes.outputs.advisories == 'true'
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check advisories
@@ -215,6 +227,8 @@ jobs:
       - uses: zizmorcore/zizmor-action@cc914d7f3750a2d13d75c7f184a1060aa0e9d482 # v0.6.4
         with:
           advanced-security: false
+          # These look up advisories against the pinned actions, see `changes`.
+          online-audits: ${{ github.event_name == 'pull_request' }}
 
   vscode:
     name: VS Code extension
@@ -237,7 +251,8 @@ jobs:
           cache-dependency-path: editors/vscode/package-lock.json
       - run: npm ci
       # Only what ships in the .vsix; dev dependencies just build it.
-      - run: npm audit --omit=dev
+      - if: needs.changes.outputs.npm_audit == 'true'
+        run: npm audit --omit=dev
       # Same allow list as the Rust crates, read from deny.toml.
       - name: Licences of shipped dependencies
         shell: python3 {0}
