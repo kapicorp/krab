@@ -29,12 +29,8 @@ pub struct NativeOptions {
     pub search_paths: Vec<PathBuf>,
     pub refs_path: PathBuf,
     pub embed_refs: bool,
-    pub reveal: bool,
-    pub indent: usize,
-    pub use_rapidyaml: bool,
-    pub null_as_empty: bool,
-    /// Used unless the target sets `parameters.multiline_string_style`.
-    pub multiline: MultilineStyle,
+    /// The target may override `multiline` with `parameters.multiline_string_style`.
+    pub writer: WriterOptions,
     /// The deadline of each Python worker request (`compile.python-timeout`).
     pub python_timeout: Duration,
 }
@@ -96,10 +92,10 @@ impl NativeCompiler {
             "krab_version": env!("CARGO_PKG_VERSION"),
             "settings": {
                 "search_paths": opts.search_paths,
-                "reveal": opts.reveal,
+                "reveal": opts.writer.reveal,
                 "embed_refs": opts.embed_refs,
                 "refs_path": opts.refs_path,
-                "indent": opts.indent,
+                "indent": opts.writer.indent,
             },
         });
         let refs = Arc::new(RefController::new(opts.refs_path.clone(), opts.embed_refs));
@@ -132,14 +128,11 @@ impl NativeCompiler {
             .pointer("/parameters/multiline_string_style")
             .and_then(Json::as_str)
             .and_then(parse_style)
-            .unwrap_or(self.opts.multiline);
+            .unwrap_or(self.opts.writer.multiline);
         let writer = Writer {
             opts: WriterOptions {
-                indent: self.opts.indent,
-                use_rapidyaml: self.opts.use_rapidyaml,
-                null_as_empty: self.opts.null_as_empty,
                 multiline,
-                reveal: self.opts.reveal,
+                ..self.opts.writer.clone()
             },
             refs: &self.refs,
             target: TargetSecrets::from_document(&plan.name, &plan.doc),
@@ -280,7 +273,7 @@ impl NativeCompiler {
                     docs: self.docs.clone(),
                     input_params: &with_compile_path(&item.input_params, target_compile_path),
                     search_paths: &search_paths,
-                    reveal: self.opts.reveal,
+                    reveal: self.opts.writer.reveal,
                     refs: self.refs.clone(),
                 };
                 let strip = item
